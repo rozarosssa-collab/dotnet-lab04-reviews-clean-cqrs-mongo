@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Типізований AddProject<Projects.X> дає перевірку посилань на проєкти під час компіляції -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+    <UserSecretsId>b3f1c7a2-5e0d-4c0a-9f4b-6d2a8e1c4f70</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.0" />
+    <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Services\Orders\Orders.Api\Orders.Api.csproj" IsAspireProjectResource="true" />
+  </ItemGroup>
+
+</Project>
