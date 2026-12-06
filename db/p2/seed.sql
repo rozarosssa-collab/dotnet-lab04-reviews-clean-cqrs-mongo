@@ -1,4 +1,4 @@
--- Ідемпотентний сід довідкових даних
+-- Ідемпотентний сід довідкових даних (для ручного розгортання; застосунок сідить базу сам)
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Categories WHERE Name = N'Кавомашини')
     INSERT INTO dbo.Categories (Name) VALUES (N'Кавомашини');
@@ -11,12 +11,20 @@ DECLARE @Machines INT = (SELECT Id FROM dbo.Categories WHERE Name = N'Кавом
 DECLARE @Coffee   INT = (SELECT Id FROM dbo.Categories WHERE Name = N'Кава');
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Products WHERE Sku = 'ESP-001')
-    INSERT INTO dbo.Products (Sku, Name, Description, Price, StockQuantity, CategoryId, RoastLevel)
-    VALUES ('ESP-001', N'Еспресо-машина', N'Напівавтоматична, 15 бар', 7499.00, 12, @Machines, '');
+BEGIN
+    INSERT INTO dbo.Products (Sku, Name, Price, StockQuantity, CategoryId, RoastLevel)
+    VALUES ('ESP-001', N'Еспресо-машина', 7499.00, 12, @Machines, '');
+    INSERT INTO dbo.ProductDetails (ProductId, Description)
+    VALUES (SCOPE_IDENTITY(), N'Напівавтоматична, 15 бар');
+END
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Products WHERE Sku = 'BEAN-100')
-    INSERT INTO dbo.Products (Sku, Name, Description, Price, StockQuantity, CategoryId, RoastLevel)
-    VALUES ('BEAN-100', N'Кавові зерна, 1 кг', N'Арабіка, середнє обсмаження', 549.50, 150, @Coffee, 'medium');
+BEGIN
+    INSERT INTO dbo.Products (Sku, Name, Price, StockQuantity, CategoryId, RoastLevel)
+    VALUES ('BEAN-100', N'Кавові зерна, 1 кг', 549.50, 150, @Coffee, 'medium');
+    INSERT INTO dbo.ProductDetails (ProductId, Description)
+    VALUES (SCOPE_IDENTITY(), N'Арабіка, середнє обсмаження');
+END
 GO
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Tags WHERE Name = N'новинка')

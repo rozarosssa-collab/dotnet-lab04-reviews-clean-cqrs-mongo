@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Orders.Domain\Orders.Domain.csproj" />
+  </ItemGroup>
+
+  <!-- Скрипти Проєкту №1 вбудовуються в збірку, щоб порожню базу в контейнері
+       можна було підготувати без ручних кроків (див. DatabaseInitializer) -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\db\p1\schema.sql" LogicalName="db.p1.schema.sql" />
+    <EmbeddedResource Include="..\..\..\db\p1\procedures.sql" LogicalName="db.p1.procedures.sql" />
+    <EmbeddedResource Include="..\..\..\db\p1\seed.sql" LogicalName="db.p1.seed.sql" />
+  </ItemGroup>
+
+</Project>
