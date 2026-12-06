@@ -22,4 +22,15 @@ builder.AddProject<Projects.Catalog_Api>("catalog-api")
     .WithReference(catalogDb)
     .WaitFor(catalogDb);
 
+// Відгуки живуть у MongoDB: окремий контейнер і база ReviewsDb. Ім'я ресурсу бази збігається з
+// іменем рядка підключення ConnectionStrings:ReviewsDb, який читає Reviews.Infrastructure
+// (на нього перевизначається MongoDb:ConnectionString з appsettings.json). Індекси й початкові
+// дані сервіс створює сам під час старту.
+var mongo = builder.AddMongoDB("mongo");
+var reviewsDb = mongo.AddDatabase("ReviewsDb");
+
+builder.AddProject<Projects.Reviews_WebApi>("reviews-api")
+    .WithReference(reviewsDb)
+    .WaitFor(reviewsDb);
+
 builder.Build().Run();

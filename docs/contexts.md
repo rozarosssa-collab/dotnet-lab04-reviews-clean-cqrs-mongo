@@ -56,3 +56,4 @@ moderationLog  журнал модерації                          (referen
 - `productName` — денормалізований знімок назви з каталогу
 - `productStats` посилається на товар за `productId` і дублює назву для швидкого показу
 - документи мають різні набори полів: у частини є `purchaseVerified`
+- сервіс `Reviews` (Лаб. 04) працює з колекціями `reviews` і `productStats`; `moderationLog` у ньому не використовується

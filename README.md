@@ -1,8 +1,8 @@
-# Platform — інтернет-магазин кави (Лаб. 02–03: Orders і Catalog)
+# Platform — інтернет-магазин кави (Лаб. 02–04: Orders, Catalog, Reviews)
 
-Навчальна платформа з курсу «Технології .NET». У цьому стані репозиторію реалізовано
-два мікросервіси на тришаровій архітектурі: **Orders** (Лаб. 02, ADO.NET + Dapper) і
-**Catalog** (Лаб. 03, EF Core Code-First).
+Навчальна платформа з курсу «Технології .NET». У цьому стані репозиторію реалізовано три
+мікросервіси: **Orders** (Лаб. 02, ADO.NET + Dapper) і **Catalog** (Лаб. 03, EF Core Code-First)
+на тришаровій архітектурі та **Reviews** (Лаб. 04, Clean Architecture + CQRS + MongoDB).
 
 | | |
 |---|---|
@@ -14,8 +14,8 @@
 
 Магазин кави та кавового обладнання. Виділено три незалежні контексти (докладно — у
 [docs/contexts.md](docs/contexts.md)): замовлення (SQL Server, ADO.NET + Dapper), каталог
-(SQL Server, EF Core) і відгуки (MongoDB). У цій лабораторній працює лише контекст
-**замовлень**; скрипти двох інших баз лежать у `db/p2` і `db/p3`.
+(SQL Server, EF Core) і відгуки (MongoDB). Працюють усі три; скрипти баз лежать у `db/p1`,
+`db/p2` і `db/p3`.
 
 ### Політика дублювання даних
 
@@ -36,7 +36,7 @@
 ## Структура рішення
 
 ```
-Platform.AppHost/        оркестрація Aspire (AppHost.cs): SQL Server + Orders.Api + Catalog.Api
+Platform.AppHost/        оркестрація Aspire (AppHost.cs): SQL Server + MongoDB + три сервіси
 Services/Orders/
   Orders.Api/            контролери, Program.cs, appsettings.json, обробка помилок, middleware
   Orders.Bll/            сервіси, DTO, профілі AutoMapper, валідація
@@ -49,12 +49,19 @@ Services/Catalog/
   Catalog.Dal/           DbContext, Configurations/, Migrations/, репозиторії, Unit of Work, Seeding/
   Catalog.Domain/        сутності з інкапсульованими правилами, доменні винятки
   Catalog.Tests/         юніт-тести сутностей, специфікацій, валідаторів і сервісів
+Services/Reviews/        чотири шари Clean Architecture, див. розділ «Reviews» нижче
+  Reviews.Domain/        сутності, Value Objects, винятки, інтерфейси репозиторіїв
+  Reviews.Application/   Commands/, Queries/, Behaviors/, Common/ (інтерфейси, PagedResult), Dto/
+  Reviews.Infrastructure/ MongoDbContext, BsonClassMap, репозиторії, запити, Seeding/
+  Reviews.WebApi/        контролери, Program.cs, обробка помилок, appsettings.*.json
+  Reviews.Tests/         юніт-тести всіх шарів
 db/p1 db/p2 db/p3        скрипти розгортання баз
 docs/                    опис контекстів і схем
 ```
 
-Залежності спрямовані в один бік: `Api → Bll → Dal`; `Domain` підключають і `Dal`, і `Bll`.
-Контролер звертається лише до сервісу; SQL існує тільки в `Orders.Dal`, а `DbContext` — тільки в `Catalog.Dal`.
+Orders і Catalog: залежності спрямовані в один бік, `Api → Bll → Dal`; `Domain` підключають і `Dal`,
+і `Bll`. Контролер звертається лише до сервісу; SQL існує тільки в `Orders.Dal`, а `DbContext` — тільки
+в `Catalog.Dal`. Reviews побудовано інакше (правило залежностей Clean Architecture) — див. нижче.
 
 | Репозиторій | Реалізація | Особливість |
 |---|---|---|
@@ -70,13 +77,14 @@ docs/                    опис контекстів і схем
 dotnet run --project Platform.AppHost
 ```
 
-AppHost піднімає SQL Server у контейнері, створює бази `OrdersDb` і `CatalogDb` та запускає
-обидва сервіси. Посилання на Aspire Dashboard виводиться в консоль.
+AppHost піднімає SQL Server (бази `OrdersDb`, `CatalogDb`) і MongoDB (база `ReviewsDb`) у
+контейнерах та запускає всі три сервіси. Посилання на Aspire Dashboard виводиться в консоль.
 
 | Сервіс | Адреса | Swagger |
 |---|---|---|
 | Orders.Api | `http://localhost:5180` | `/swagger` |
 | Catalog.Api | `http://localhost:5190` | `/swagger` |
+| Reviews.WebApi | `http://localhost:5200` | `/swagger` |
 
 Порожню базу API готує сам під час старту (`Database:InitializeOnStartup` в
 `appsettings.json`): якщо таблиці `Orders` ще немає, виконуються `db/p1/schema.sql`,
@@ -386,3 +394,268 @@ dotnet test Services/Catalog/Catalog.Tests
 * Залишок змінюється без оптимістичної конкурентності: у таблиці `Products` немає `rowversion`
   (його не було в схемі Лаб. 01), тож два одночасні списання теоретично можуть перезаписати одне одного.
 * SKU видаленого (м'яко) товару лишається зайнятим: унікальний індекс бачить і видалені рядки.
+
+---
+
+# Reviews (Лаб. 04): Clean Architecture, CQRS, MongoDB
+
+Мікросервіс відгуків на товари. Колекція `reviews` — документ відгуку з вкладеними `author`, `rating`
+і масивом `comments`; колекція `productStats` — денормалізована статистика товару. Структура
+документів — така сама, як у `db/p3/collections.js` і `seed.js` (Лаб. 01).
+
+## Шари й залежності
+
+```
+                 ┌────────────────────────────┐
+                 │        Reviews.WebApi      │  контролери, Program.cs, ProblemDetails
+                 └───────┬─────────────┬──────┘
+         (лише AddInfrastructure)      │
+                 ┌───────▼───────┐     │
+                 │ Infrastructure│     │  MongoDB.Driver, BsonClassMap, репозиторії, індекси, сідінг
+                 └───────┬───────┘     │
+                         │       ┌─────▼──────┐
+                         └──────►│ Application│  команди, запити, behaviors, валідатори, інтерфейси
+                                 └─────┬──────┘
+                                       │
+                                 ┌─────▼──────┐
+                                 │   Domain   │  сутності, Value Objects, винятки, інтерфейси репозиторіїв
+                                 └────────────┘
+```
+
+| Проєкт | Посилається на | NuGet |
+|---|---|---|
+| `Reviews.Domain` | нікого | `MongoDB.Bson` (лише `ObjectId`; драйвера БД немає) |
+| `Reviews.Application` | `Domain` | MediatR, FluentValidation (+ DI extensions), AutoMapper |
+| `Reviews.Infrastructure` | `Application` (і `Domain` через нього) | `MongoDB.Driver`, `Options.ConfigurationExtensions` |
+| `Reviews.WebApi` | `Application`, `Infrastructure` (лише для `AddInfrastructure`) | Swashbuckle, Serilog, `AspNetCore.HealthChecks.MongoDb` |
+
+`IMongoCollection` використовується тільки в `Reviews.Infrastructure/Persistence`. Контролери працюють
+лише з `ISender` і `IMapper`, обробники — з `IReviewRepository` і `IReviewQueries`.
+
+## Домен
+
+| Тип | Опис |
+|---|---|
+| `BaseEntity` | `Id` (`ObjectId`), `CreatedAt`, `UpdatedAt`, `Version` для оптимістичної конкурентності; setter-и захищені |
+| `Review : BaseEntity` | відгук: приватні setter-и, зміни лише через `Edit`, `Publish`, `AddComment`; правила перевіряють конструктор і методи |
+| `ProductStats : BaseEntity` | кількість і середня оцінка опублікованих відгуків товару |
+| `Comment` | вкладений елемент масиву `comments`, окремим документом не зберігається |
+| `ValueObject` | база з `GetEqualityComponents`, `Equals`, `GetHashCode` |
+| `Author`, `Rating` | незмінні Value Objects із валідацією в конструкторі, вкладені в документ (`author`, `rating`) |
+| `DomainException`, `NotFoundException`, `ConflictException` | винятки домену |
+
+Інтерфейси `IReviewRepository` і `IProductStatsRepository` оголошені в `Domain/Interfaces`, реалізація — в
+`Infrastructure`. Читання винесене в `IReviewQueries` (`Application/Common/Interfaces`).
+
+## CQRS
+
+| Операція | Тип | Обробник | Результат |
+|---|---|---|---|
+| `CreateReviewCommand` | команда | `CreateReviewCommandHandler` | `ObjectId` рядком |
+| `UpdateReviewCommand` | команда | `UpdateReviewCommandHandler` | `ReviewDetailsDto` з новою версією |
+| `DeleteReviewCommand` | команда | `DeleteReviewCommandHandler` | — |
+| `PublishReviewCommand` | команда | `PublishReviewCommandHandler` | — (перераховує `productStats`) |
+| `AddCommentCommand` | команда | `AddCommentCommandHandler` | — |
+| `GetReviewByIdQuery` | запит | `GetReviewByIdQueryHandler` | `ReviewDetailsDto` |
+| `GetReviewsListQuery` | запит | `GetReviewsListQueryHandler` | `PagedResult<ReviewDto>` |
+| `GetProductStatsQuery` | запит | `GetProductStatsQueryHandler` | `ProductStatsDto` |
+
+`ICommand`, `ICommand<T>`, `IQuery<T>` — у `Application/Common/Interfaces/Messaging.cs`. Кожна команда й кожен
+запит мають власний валідатор FluentValidation поруч з обробником.
+
+### Pipeline behaviors
+
+Порядок `AddOpenBehavior` (у `Application/DependencyInjection.cs`) = порядок виконання; перший — найзовнішній:
+
+```
+запит ─► LoggingBehavior ─► ValidationBehavior ─► PerformanceBehavior ─► обробник
+```
+
+* `LoggingBehavior` — структуровано логує запит і результат; якщо валідація відхилила запит, пише окремий
+  рядок «handler was not executed»;
+* `ValidationBehavior` — запускає всі валідатори, збирає **всі** помилки й кидає `ValidationException`
+  *до* обробника. Правила: діапазони й довжини, коректність рядка `ObjectId` (`ObjectId.TryParse`),
+  асинхронне правило з запитом до MongoDB «покупець уже залишав відгук на цей товар»;
+* `PerformanceBehavior` — попереджає в лог, якщо обробник працює довше за 500 мс.
+
+Фрагмент логу при повторному відгуку (обробник не виконувався):
+
+```
+[13:45:31 INF] 363cac5a... Handling CreateReviewCommand {"ProductId": 6, "Rating": 4, ...}
+[13:45:31 WRN] 363cac5a... CreateReviewCommand rejected by validation, handler was not executed: ["ProductId: You have already reviewed this product"]
+[13:45:31 WRN] 363cac5a... Request /api/reviews rejected with 400: ValidationException: ...
+```
+
+## MongoDB
+
+### Документ
+
+```
+{
+  _id: ObjectId("..."),
+  createdAt: ISODate("..."), updatedAt: ISODate("..."), version: 1,
+  productId: 1, productName: "Еспресо-машина",
+  author: { customerId: UUID("22222222-2222-2222-2222-222222222222"), displayName: "Влад" },
+  rating: { value: 5 },
+  text: "Працює тихо, кава густа.",
+  isPublished: true, isVerifiedPurchase: true,
+  comments: [ { customerId: UUID("..."), text: "...", createdAt: ISODate("...") } ]
+}
+```
+
+Мапінг описаний у `Infrastructure/Persistence/MongoMappings.cs` через `BsonClassMap` — доменні класи
+не мають BSON-атрибутів. Конвенції: camelCase, ігнорування зайвих полів (документи можуть мати різний
+набір полів, як `sourceChannel` у `seed.js`), `null` не записується. Приватне поле `_comments` мапиться
+на `comments`; Value Objects відновлюються через конструктор. Мапінг реєструється один раз у
+`AddInfrastructure`, до першого звернення до бази.
+
+> Поле `_comments` навмисно не `readonly`: драйвер не заповнює readonly-поля під час десеріалізації, і
+> коментарі зникали б при кожному читанні відгуку (а отже, і при кожному оновленні). Це перевіряє
+> тест `Round_trip_restores_private_state_value_objects_and_comments`.
+
+### Оптимістична конкурентність
+
+`ReviewRepository.UpdateAsync` замінює документ лише за умови `{ _id, version: <прочитана версія> }` і
+піднімає версію на 1. Якщо документ уже змінили — `MatchedCount == 0` → `ConflictException` → **409**.
+`GET /api/reviews/{id}` віддає версію в `ETag`; `PUT` може передати її в `If-Match`
+(необов'язково) — тоді застаріла версія відхиляється ще до запису.
+
+### Читання
+
+`ReviewQueries` не піднімає сутність: з бази вибираються лише потрібні поля (проєкція з
+`$size` для кількості коментарів і розгортанням вкладених `author`/`rating`), фільтри, сортування,
+`skip/limit` і підрахунок виконує MongoDB. Повнотекстовий пошук — `$text` по text-індексу;
+середня оцінка — aggregation pipeline (`$match` + `$group`).
+
+### Індекси
+
+`IndexCreationService` (`IHostedService`) створює їх під час старту; імена й ключі збігаються з
+`db/p3/collections.js`, тож скрипт і застосунок не конфліктують:
+
+| Колекція | Індекс | Призначення |
+|---|---|---|
+| `reviews` | `ix_product_published_created` `{ productId: 1, isPublished: 1, createdAt: -1 }` | складений: відгуки товару, найновіші першими |
+| `reviews` | `ux_product_customer` `{ productId: 1, "author.customerId": 1 }`, unique | один відгук від покупця на товар |
+| `reviews` | `tx_review_text` `{ text: "text" }` | повнотекстовий пошук |
+| `productStats` | `ux_product_stats` `{ productId: 1 }`, unique | один рядок статистики на товар |
+
+### Початкові дані
+
+`IDataSeeder` реалізують `ReviewSeeder` і `ProductStatsSeeder`: якщо колекція не порожня, нічого не
+робиться, інакше `InsertManyAsync`. Тому повторний запуск не створює дублів. Вимкнути:
+`MongoDb:SeedOnStartup = false` (у `appsettings.Production.json` вимкнено). Сідінг іде після створення індексів.
+
+### Конфігурація
+
+Секція `MongoDb` в `appsettings.json` (`ConnectionString`, `DatabaseName`, `SeedOnStartup`) і окремі значення
+в `appsettings.{Development,Staging,Production}.json`. Параметри пулу й таймаутів — у рядку підключення
+(`maxPoolSize`, `serverSelectionTimeoutMS`). Для Staging і Production рядок підключення порожній: його треба
+передати змінною `MongoDb__ConnectionString`, інакше сервіс не стартує (є перевірка опцій). Під Aspire
+рядок приходить як `ConnectionStrings:ReviewsDb` і має пріоритет.
+
+Health check: `GET /health` (пакет `AspNetCore.HealthChecks.MongoDb`).
+
+## API
+
+| Метод і шлях | Команда / запит | Успіх | Помилки |
+|---|---|---|---|
+| `GET /api/reviews?productId=&search=&isPublished=&page=&pageSize=` | `GetReviewsListQuery` | 200 | 400 |
+| `GET /api/reviews/{id}` | `GetReviewByIdQuery` | 200 + `ETag` | 400, 404 |
+| `POST /api/reviews` | `CreateReviewCommand` | 201 + `Location` з рядковим ObjectId | 400, 409 |
+| `PUT /api/reviews/{id}` (+ `If-Match`) | `UpdateReviewCommand` | 200 + нова версія в `ETag` | 400, 404, 409 |
+| `DELETE /api/reviews/{id}` | `DeleteReviewCommand` | 204 | 400, 404 |
+| `POST /api/reviews/{id}/publish` | `PublishReviewCommand` | 204 | 400, 404 |
+| `POST /api/reviews/{id}/comments` | `AddCommentCommand` | 204 | 400, 404 |
+| `GET /api/reviews/stats/{productId}` | `GetProductStatsQuery` | 200 | 404 |
+
+Пагінація: `page` ≥ 1, `pageSize` від 1 до 100 (типово 20); у відповіді `items`, `totalCount`, `page`,
+`pageSize`, `totalPages`, `hasNext`, `hasPrevious`.
+
+### Помилки
+
+`GlobalExceptionHandler` (`IExceptionHandler` + `AddProblemDetails`) перетворює винятки на `ProblemDetails`:
+
+| Виняток | Статус |
+|---|---|
+| `NotFoundException` | 404 |
+| `ValidationException` (FluentValidation) | 400, `ValidationProblemDetails` з усіма помилками по полях |
+| `DomainException` | 400 |
+| `ConflictException` (зокрема конфлікт версій) | 409 |
+| `MongoWriteException` з `DuplicateKey` | 409 |
+| інші `MongoWriteException` | 400 |
+| `MongoConnectionException`, а також `TimeoutException` вибору сервера | 503 |
+| будь-що інше | 500; подробиці лише в Development |
+
+`TimeoutException` додано до 503, бо коли MongoDB недоступна, драйвер не кидає `MongoConnectionException`, а
+після `serverSelectionTimeoutMS` кидає саме `TimeoutException` («...selecting a server...»).
+
+## Приклади
+
+```bash
+# створити відгук -> 201, Location: .../api/reviews/<ObjectId>
+curl -i -X POST http://localhost:5200/api/reviews -H "Content-Type: application/json" \
+  -d '{"productId":3,"productName":"Ріжкова кавомашина Pro","customerId":"66666666-6666-6666-6666-666666666666","authorName":"Іра","rating":5,"text":"Чудова машина"}'
+
+# Rating = 10 -> 400 ще до обробника (повторний відгук того самого покупця на той самий товар теж 400)
+curl -i -X POST http://localhost:5200/api/reviews -H "Content-Type: application/json" \
+  -d '{"productId":3,"productName":"X","customerId":"77777777-7777-7777-7777-777777777777","authorName":"Ол","rating":10,"text":""}'
+
+# оптимістична конкурентність: ETag з GET, потім PUT з If-Match; другий PUT зі старою версією -> 409
+curl -i http://localhost:5200/api/reviews/<id>
+curl -i -X PUT http://localhost:5200/api/reviews/<id> -H "Content-Type: application/json" -H 'If-Match: "1"' \
+  -d '{"rating":4,"text":"Після місяця користування"}'
+
+# пошук по тексту, опубліковані відгуки товару, статистика
+curl "http://localhost:5200/api/reviews?search=зерна"
+curl "http://localhost:5200/api/reviews?productId=1&isPublished=true&page=1&pageSize=10"
+curl http://localhost:5200/api/reviews/stats/1
+```
+
+Перевірка бази (контейнер MongoDB під Aspire створюється з паролем; для локального `mongo` без пароля достатньо `mongosh`):
+
+```bash
+mongosh "mongodb://localhost:27017/ReviewsDb" --eval 'db.reviews.find().pretty(); db.reviews.getIndexes()'
+```
+
+### Запуск без Aspire
+
+```bash
+docker run -d --name reviews-mongo -p 27017:27017 mongo:7
+cd Services/Reviews/Reviews.WebApi && dotnet run        # http://localhost:5200, рядок підключення з appsettings.json
+```
+
+Скрипти `db/p3/collections.js` і `db/p3/seed.js` можна виконати до першого запуску
+(`mongosh ReviewsDb < db/p3/collections.js`): застосунок працює з колекціями, створеними ними, і не дублює
+дані та індекси.
+
+## Тести
+
+```bash
+dotnet test Services/Reviews/Reviews.Tests
+```
+
+52 тести без бази даних: доменні правила й Value Objects (`Rating = 10` кидає `DomainException`),
+валідатори й `ValidationBehavior` (обробник не викликається), обробники, повний pipeline MediatR,
+конфігурація AutoMapper, структура BSON-документа (camelCase, вкладені `author`/`rating`/`comments`,
+повернення стану після round-trip) і відображення винятків на HTTP-статуси. Запити до живої MongoDB
+перевірено вручну (див. «Приклади»).
+
+## Відхилення від методички і обмеження
+
+* **`productId` — `int`**, а не `long` з прикладів: у схемі Лаб. 01 (`$jsonSchema`) поле має тип `int`, а Id товару
+  в каталозі — `int`.
+* **Автор — `customerId` (Guid)**, а не `AuthorId: string`: так у документі Лаб. 01 (`binData`, як `UUID()` у mongosh).
+  Окрім `Author` є Value Object `Rating`; `rating` у документі — вкладений об'єкт `{ value }`.
+* Другою кореневою сутністю є `ProductStats` (колекція `productStats` з Лаб. 01). Колекція `moderationLog` у цій
+  лабораторній не використовується. `isVerifiedPurchase` завжди `false` для нових відгуків: сервіс
+  замовлень не підключено, тож підтвердити покупку нема чим.
+* Статистика `productStats` перераховується після публікації, зміни й видалення відгуку окремим кроком, не в
+  одній транзакції (транзакції MongoDB потребують replica set). Між записом відгуку й статистики можлива
+  коротка розбіжність; перший відгук на товар, надісланий одночасно з іншим, теоретично може отримати 409 від
+  унікального індексу `ux_product_stats`.
+* Не реалізовано додаткові пункти методички: курсорна пагінація, `CachingBehavior` (Лаб. 06), транзакції через
+  `IClientSessionHandle`.
+* MediatR 15 і AutoMapper 16 потребують ліцензійного ключа (Community — безкоштовна). Ключ береться з
+  `LuckyPenny:LicenseKey` (MediatR) і `AutoMapper:LicenseKey`; без нього сервіс працює, але в лог потрапляють
+  попередження.
+* Замість .NET 8/9 з методички використано .NET 10 (як і в Лаб. 02–03); образ MongoDB під Aspire — `mongo:9.0`.
