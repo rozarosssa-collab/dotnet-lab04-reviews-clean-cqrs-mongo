@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Services\Orders\Orders.Api\Orders.Api.csproj" IsAspireProjectResource="true" />
+    <ProjectReference Include="..\Services\Catalog\Catalog.Api\Catalog.Api.csproj" IsAspireProjectResource="true" />
   </ItemGroup>
 
 </Project>

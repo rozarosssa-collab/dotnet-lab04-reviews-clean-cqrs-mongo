@@ -1,7 +1,8 @@
-# Platform — інтернет-магазин кави (Лаб. 02: Orders, ADO.NET + Dapper)
+# Platform — інтернет-магазин кави (Лаб. 02–03: Orders і Catalog)
 
 Навчальна платформа з курсу «Технології .NET». У цьому стані репозиторію реалізовано
-мікросервіс **Orders** — вертикаль від бази даних до API на тришаровій архітектурі.
+два мікросервіси на тришаровій архітектурі: **Orders** (Лаб. 02, ADO.NET + Dapper) і
+**Catalog** (Лаб. 03, EF Core Code-First).
 
 | | |
 |---|---|
@@ -35,19 +36,25 @@
 ## Структура рішення
 
 ```
-Platform.AppHost/        оркестрація Aspire (AppHost.cs): SQL Server + Orders.Api
+Platform.AppHost/        оркестрація Aspire (AppHost.cs): SQL Server + Orders.Api + Catalog.Api
 Services/Orders/
   Orders.Api/            контролери, Program.cs, appsettings.json, обробка помилок, middleware
   Orders.Bll/            сервіси, DTO, профілі AutoMapper, валідація
   Orders.Dal/            IGenericRepository<T>, репозиторії (ADO.NET, Dapper), Unit of Work
   Orders.Domain/         моделі, доменні винятки, константи
   Orders.Tests/          юніт-тести BLL і конфігурації AutoMapper
+Services/Catalog/
+  Catalog.Api/           контролери, Program.cs, appsettings.json, обробка помилок, Dockerfile
+  Catalog.Bll/           сервіси, DTO, профіль AutoMapper, валідатори, специфікації
+  Catalog.Dal/           DbContext, Configurations/, Migrations/, репозиторії, Unit of Work, Seeding/
+  Catalog.Domain/        сутності з інкапсульованими правилами, доменні винятки
+  Catalog.Tests/         юніт-тести сутностей, специфікацій, валідаторів і сервісів
 db/p1 db/p2 db/p3        скрипти розгортання баз
 docs/                    опис контекстів і схем
 ```
 
 Залежності спрямовані в один бік: `Api → Bll → Dal`; `Domain` підключають і `Dal`, і `Bll`.
-Контролер звертається лише до сервісу, SQL існує тільки в `Orders.Dal`.
+Контролер звертається лише до сервісу; SQL існує тільки в `Orders.Dal`, а `DbContext` — тільки в `Catalog.Dal`.
 
 | Репозиторій | Реалізація | Особливість |
 |---|---|---|
@@ -63,9 +70,13 @@ docs/                    опис контекстів і схем
 dotnet run --project Platform.AppHost
 ```
 
-AppHost піднімає SQL Server у контейнері, створює базу `OrdersDb` і запускає `Orders.Api`.
-Посилання на Aspire Dashboard виводиться в консоль. Сервіс слухає `http://localhost:5180`,
-Swagger — `http://localhost:5180/swagger`.
+AppHost піднімає SQL Server у контейнері, створює бази `OrdersDb` і `CatalogDb` та запускає
+обидва сервіси. Посилання на Aspire Dashboard виводиться в консоль.
+
+| Сервіс | Адреса | Swagger |
+|---|---|---|
+| Orders.Api | `http://localhost:5180` | `/swagger` |
+| Catalog.Api | `http://localhost:5190` | `/swagger` |
 
 Порожню базу API готує сам під час старту (`Database:InitializeOnStartup` в
 `appsettings.json`): якщо таблиці `Orders` ще немає, виконуються `db/p1/schema.sql`,
@@ -85,7 +96,8 @@ Swagger — `http://localhost:5180/swagger`.
 export ConnectionStrings__OrdersDb="Server=localhost,1433;Database=OrdersDb;User Id=sa;Password=<пароль>;TrustServerCertificate=True;"
 ```
 
-Під Aspire цю змінну виставляє AppHost: ім'я ресурсу бази (`OrdersDb`) збігається з іменем
+Для каталогу — `ConnectionStrings:CatalogDb` / `ConnectionStrings__CatalogDb`. Під Aspire ці
+змінні виставляє AppHost: ім'я ресурсу бази (`OrdersDb`, `CatalogDb`) збігається з іменем
 рядка підключення. Щоб використати наявну базу з Лаб. 01 замість контейнера, у
 `Platform.AppHost/AppHost.cs` замініть контейнерний варіант на
 `builder.AddConnectionString("OrdersDb")`.
@@ -103,7 +115,7 @@ sqlcmd -S localhost -d OrdersDb -i db/p1/schema.sql -i db/p1/procedures.sql -i d
 ### AutoMapper
 
 Починаючи з версії 15 AutoMapper потребує ліцензійного ключа (безкоштовна Community-редакція
-для навчання). Ключ береться з `AutoMapper:LicenseKey`; без нього сервіс працює, але в лог
+для навчання). Те саме стосується обох сервісів. Ключ береться з `AutoMapper:LicenseKey`; без нього сервіс працює, але в лог
 потрапляє попередження про відсутність ліцензії.
 
 ## API
@@ -210,3 +222,167 @@ dotnet test Services/Orders/Orders.Tests
 в базі замовлень не зберігається, тому така перевірка тут неможлива. Для демонстрації
 використано два інші сценарії з таблиці: невідомий товар у другій позиції замовлення та
 дубль оплати під час підтвердження.
+
+---
+
+# Catalog (Лаб. 03): EF Core Code-First
+
+## Модель
+
+| Зв'язок | Сутності | Реалізація |
+|---|---|---|
+| 1:N | `Category` → `Product` | зовнішній ключ `CategoryId`, без каскадного видалення |
+| 1:1 | `Product` ↔ `ProductDetail` | `ProductId` — і первинний, і зовнішній ключ |
+| M:N | `Product` ↔ `Tag` | явна проміжна сутність `ProductTag` зі складеним ключем і полем `AddedAt` |
+
+Сутності не мають публічних setter-ів: ціна перевіряється в конструкторі й у `ChangePrice`,
+залишок змінюється тільки `AddStock` / `RemoveStock`, видалення — `MarkDeleted`.
+Для кожної сутності є окремий `IEntityTypeConfiguration<T>` (`Catalog.Dal/Configurations`),
+усі вони підключаються одним рядком `ApplyConfigurationsFromAssembly` в `OnModelCreating`.
+Видалені товари приховує глобальний фільтр `!IsDeleted`.
+
+> **Відмінності від Лаб. 01.** У схемі проєкту №2 були лише зв'язки 1:N і M:N, а методичка
+> вимагає ще й 1:1. Тому `Description` винесено з `Products` у нову таблицю `ProductDetails`
+> (з полем `Manufacturer`), а `CHECK` на ціну став строгим: `Price > 0` (було `>= 0`).
+> Обидві зміни відображено в `db/p2/schema.sql`.
+
+## Міграції
+
+Початкова міграція — `Catalog.Dal/Migrations/*_InitialCreate.cs` разом зі знімком моделі.
+Ідемпотентний SQL-скрипт, згенерований із неї, — `db/p2/migration-InitialCreate.sql`.
+
+```bash
+dotnet tool install --global dotnet-ef
+
+# створити міграцію (DbContext у Dal, рядок підключення — в Api)
+dotnet ef migrations add InitialCreate --project Services/Catalog/Catalog.Dal --startup-project Services/Catalog/Catalog.Api
+
+# застосувати до бази
+dotnet ef database update --project Services/Catalog/Catalog.Dal --startup-project Services/Catalog/Catalog.Api
+
+# згенерувати SQL-скрипт
+dotnet ef migrations script --idempotent --project Services/Catalog/Catalog.Dal --startup-project Services/Catalog/Catalog.Api -o db/p2/migration-InitialCreate.sql
+```
+
+Застосунок також сам застосовує міграції на старті (`Database:MigrateOnStartup`, типово `true`).
+
+## Початкові дані (ідемпотентний сідінг)
+
+* категорії з фіксованими `Id` вставляє сама міграція (`HasData` у `CategoryConfiguration`);
+* товари, мітки й зв'язки додає `DbInitializer.SeedAsync` після `MigrateAsync()`; перед вставкою
+  він перевіряє наявність записів, тому повторний запуск нічого не дублює;
+* поза `Production` сідінг вмикається автоматично; у `Production` його немає.
+
+## API
+
+| Метод і шлях | Призначення | Успіх | Помилки |
+|---|---|---|---|
+| `GET /api/products` | список із пошуком, фільтрами, сортуванням, пагінацією | 200 | 400 |
+| `GET /api/products/{id}` | картка товару з категорією, описом, мітками (Eager Loading) | 200 | 404 |
+| `POST /api/products` | створити товар | 201 + `Location` | 400, 409 |
+| `PUT /api/products/{id}` | змінити назву, категорію, обсмаження, опис | 204 | 400, 404 |
+| `PUT /api/products/{id}/price` | змінити ціну | 204 | 400, 404 |
+| `POST /api/products/{id}/stock/add`, `.../stock/remove` | прихід і списання залишку | 204 | 400, 404, 409 |
+| `DELETE /api/products/{id}` | м'яке видалення | 204 | 404 |
+| `POST/DELETE /api/products/{id}/tags/{tagId}` | призначити або зняти мітку | 204 | 404, 409 |
+| `GET /api/products/low-stock?threshold=` | товари з малим залишком (друга специфікація) | 200 | — |
+| `GET /api/products/tagged?tag=&since=` | товари з міткою, доданою після дати (M:N) | 200 | — |
+| `GET /api/categories`, `GET /api/categories/{id}`, `POST`, `DELETE` | категорії; одна категорія вантажить товари Explicit Loading | 200/201/204 | 400, 404, 409 |
+| `GET/POST /api/tags` | мітки | 200/201 | 400, 409 |
+
+### Пагінація, фільтрація, сортування
+
+`GET /api/products?page=2&pageSize=5&search=кава&minPrice=100&maxPrice=700&categoryId=2&sortBy=price&sortDir=desc`
+
+* `page` — з 1; `pageSize` — типово 20, максимум 100 (більше значення обрізається);
+* `sortBy` — `name` (типово), `price`, `created`; `sortDir` — `asc` (типово) або `desc`; інші значення — 400;
+* фільтрація, сортування й `Skip/Take` виконуються в SQL (`OFFSET ... FETCH`), до `ToListAsync()`;
+* відповідь: `items`, `totalCount`, `page`, `pageSize`, `totalPages`, `hasNext`, `hasPrevious`;
+  ті самі підсумки дублюються заголовками `X-Total-Count` і `X-Total-Pages`.
+
+```bash
+curl "http://localhost:5190/api/products?page=2&pageSize=5"
+curl "http://localhost:5190/api/products?categoryId=2&minPrice=250&sortBy=price&sortDir=desc"
+```
+
+### Валідація
+
+* прості правила (обов'язковість, довжина) — атрибути DataAnnotations на DTO;
+* складніші (формат SKU, ціна > 0, дозволені значення сортування) — валідатори FluentValidation
+  в `Catalog.Bll/Validation`; їх зареєстровано через `AddValidatorsFromAssemblyContaining` і
+  викликано явно в контролері (автоматична інтеграція `AddFluentValidation` застаріла);
+* правила, яким потрібна БД (категорія існує, SKU унікальний), перевіряє сервіс;
+* помилки віддаються як `ValidationProblemDetails` з переліком по полях.
+
+```bash
+# порожній Name -> 400 з помилкою по полю Name
+curl -i -X POST http://localhost:5190/api/products -H "Content-Type: application/json" \
+  -d '{"name":"","sku":"X-1","price":10,"categoryId":1}'
+
+# повторний SKU -> 409
+curl -i -X POST http://localhost:5190/api/products -H "Content-Type: application/json" \
+  -d '{"name":"Дубль","sku":"ESP-001","price":10,"categoryId":1}'
+```
+
+### Помилки
+
+Єдиний `GlobalExceptionHandler` (`IExceptionHandler` + `AddProblemDetails`) логує кожен виняток
+один раз і відображає його так:
+
+| Виняток | Статус |
+|---|---|
+| `EntityNotFoundException` | 404 |
+| `ValidationException` | 400 (`ValidationProblemDetails`) |
+| `ConflictException`, `DomainException` | 409 |
+| будь-що інше | 500; подробиці лише в Development |
+
+`UnitOfWork.SaveChangesAsync` перетворює порушення унікальності (2601, 2627) і зовнішнього
+ключа (547) на `ConflictException`, тож гонитва двох однакових SKU теж закінчується 409.
+
+### Specification pattern
+
+Специфікації (`Catalog.Bll/Specifications`) описують `Where`, `Include`, `OrderBy`, `Skip/Take` і
+не залежать від EF: `ProductsFilterSpec` (фільтри; саме вона рахує `totalCount`),
+`ProductsPageSpec` (додає `Include`, сортування, сторінку), `LowStockProductsSpec`.
+Репозиторій лише застосовує їх через `WithSpecification(spec)` у `GenericRepository<T>.ListAsync`
+і `CountAsync`: нова специфікація не потребує змін у репозиторії — приклад `low-stock`.
+
+### Логування
+
+Serilog із виводом у консоль. Кожен запис містить `CorrelationId` і `RequestPath`
+(`X-Correlation-Id` також повертається у відповіді). Для категорії
+`Microsoft.EntityFrameworkCore.Database.Command` ввімкнено рівень `Information` — у лозі
+видно SQL-команди. Через це можна перевірити завантаження пов'язаних даних:
+
+| Запит | SQL-запитів у лозі |
+|---|---|
+| `GET /api/products/{id}` (Eager Loading, `Include`/`ThenInclude`) | 1 |
+| `GET /api/categories/{id}` (Explicit Loading, `Entry().Collection().Query().LoadAsync()`) | 2 |
+| `GET /api/products?page=...` | 2: `COUNT(*)` і сторінка з `OFFSET ... FETCH` |
+
+Рівні й sink-и налаштовуються в `appsettings.json` (секція `Serilog`) або змінними оточення,
+наприклад `Serilog__MinimumLevel__Default=Warning`.
+
+### Dockerfile
+
+```bash
+docker build -f Services/Catalog/Catalog.Api/Dockerfile -t catalog-api .
+docker run -p 8080:8080 -e "ConnectionStrings__CatalogDb=<рядок підключення>" catalog-api
+```
+
+## Тести
+
+```bash
+dotnet test Services/Catalog/Catalog.Tests
+```
+
+Перевіряють правила сутності `Product`, специфікації (на звичайній колекції в пам'яті),
+валідатори, сервіс (дубль SKU → `ConflictException`, невідома категорія, нестача залишку,
+метадані пагінації) і конфігурацію AutoMapper. Інтеграційних тестів проти БД немає: SQL,
+пагінацію й завантаження перевірено вручну проти SQL Server у Docker.
+
+## Відомі обмеження
+
+* Залишок змінюється без оптимістичної конкурентності: у таблиці `Products` немає `rowversion`
+  (його не було в схемі Лаб. 01), тож два одночасні списання теоретично можуть перезаписати одне одного.
+* SKU видаленого (м'яко) товару лишається зайнятим: унікальний індекс бачить і видалені рядки.

@@ -29,12 +29,20 @@ ProductSnapshots                        самостійна довідкова 
 ### Каталог (Проєкт №2, SQL Server + EF Core)
 
 ```
-Categories (1) ─── (N) Products
-Products   (N) ─── (N) Tags             через ProductTags (AddedAt)
+Categories     (1) ─── (N) Products           1:N
+Products       (1) ─── (1) ProductDetails     1:1, ProductId = PK = FK
+Products       (N) ─── (N) Tags               через ProductTags (AddedAt), складений ключ
 ```
 
+- `Products` — товар: `Sku` (унікальний), ціна, ступінь обсмаження, залишок, прапорець
+  м'якого видалення `IsDeleted`, дати створення/зміни
+- `ProductDetails` — опис і виробник; зв'язок 1:1 (у Лаб. 01 `Description` лежав у `Products`,
+  у Лаб. 03 його винесено сюди, щоб мати зв'язок 1:1)
+- `ProductTags` — явна проміжна сутність M:N з власним полем `AddedAt`
+
 Унікальні поля: `Products.Sku`, `Categories.Name`, `Tags.Name`.
-Обмеження: `Price >= 0`, `StockQuantity >= 0`.
+Обмеження: `Price > 0`, `StockQuantity >= 0`, `RoastLevel IN ('', 'light', 'medium', 'dark')`.
+Схему створюють міграції EF Core; `db/p2/schema.sql` — її ручний еквівалент.
 
 ### Відгуки (Проєкт №3, MongoDB)
 
